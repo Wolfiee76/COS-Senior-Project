@@ -11,77 +11,12 @@
 #include <cstdlib>
 #include <set>
 
+
 #include "Config.h"
 #include "Network.h"
+#include "Routing.h"
+#include "Random.h"
 
-// Route planning FR3
-struct Route
-{
-	std::vector<int> streetIdx;
-		double cost_s = 0;	// Overall free flow time of the route set in seconds.
-};
-
-
-Route findRoute(const Network& net, int origin, int destination)
-{
-	if (origin < 1 || origin > net.nodeCount || destination < 1 || destination > net.nodeCount) return Route{};	// Empty route = no route
-
-	std::vector<double> cost(net.nodeCount + 1, 1e18);        // Cheapest known cost in order to reach each node.
-	std::vector<int> previousStreet(net.nodeCount + 1, -1);   // The street that is used to reacch each node.
-	std::vector<bool> done(net.nodeCount + 1, false);         // The finalized node.
-	cost[origin] = 0;
-
-	while (true)
-	{
-		int u = -1;		// The node that was chosen this round. Its negatvie beccause none are found yet
-		double lowestCost = 1e18;		// Lowest cost found so far
-		for (int n = 1; n <= net.nodeCount; n++)	// Looks at every interseccton
-		{
-			if (!done[n] && cost[n] < lowestCost)
-			{
-				lowestCost = cost[n];
-				u = n;	// New best ccandidate
-			}
-		}
-
-
-		if (u == -1) break;		// Nothing reachable is left, meaning the search is finished
-		done[u] = true;			// The cost is final and there's no cheaper way to exists in order to reacch it
-		if (u == destination) break;	// The destination has the cheapest cost, meaning we can stop early
-
-		for (int idx : net.outgoing[u])		// Looks at every street that is leaving u
-		{
-			int next = net.streets[idx].to;
-			double newCost = cost[u] + net.streets[idx].freeFlowSeconds();
-
-			if (newCost < cost[next])	// We might have new cheaper cost
-			{
-				cost[next] = newCost;		// Remember the new ccost
-				previousStreet[next] = idx;
-			}
-		}
-	}
-
-		Route r;
-
-		if (cost[destination] >= 1e18)
-		{
-			return r;		// Desintation never reached; empty route
-		}
-
-		int node = destination;
-
-		while (node != origin)
-		{
-			int street = previousStreet[node];
-			r.streetIdx.push_back(street);
-			node = net.streets[street].from;
-		}
-
-		std::reverse(r.streetIdx.begin(), r.streetIdx.end());
-		r.cost_s = cost[destination];
-		return r;
-}
 
 
 bool routeIs(const Network& net, int from, int to, const std::vector<int>& expectedNodes, long expectedSeconds)
@@ -93,28 +28,6 @@ bool routeIs(const Network& net, int from, int to, const std::vector<int>& expec
 }
 
 
-const double tick_s = 0.1;     // One tick is equal to 0.1 seconds
-std::mt19937 rng(42);          // Random generator; fixed seed gives the same results every run, which helps benchmarking
-
-// This is how many ticccks passed before the next car appears.
-int randomIntervalTicks(double ratePerMinute)
-{
-
-	if (ratePerMinute <= 0) return 1000000000;
-
-	std::exponential_distribution<double> gap(ratePerMinute / 60.0);	// This is because the distibution needs to have the rate per second.
-	int ticks = (int)std::lround(gap(rng) / tick_s);	// This is raandom gap converted into seconds.. The ticks are rounded to the nearest tick
-	return ticks < 1 ? 1 : ticks;		// It's never less than 1 ticck
-}
-
-// Random final destination that is not a spawn node.
-int randomDestination(int spawnNode, int nodeCount)
-{
-	std::uniform_int_distribution<int> pick(1, nodeCount - 1);	// One number less than the max amt of nodes
-	int d = pick(rng);			// Picks random node from the 12
-	return d >= spawnNode ? d + 1 : d;
-}
-
 struct SpawnNode
 {
 	int node;		// The intersections - 1, 5, 6, or 12
@@ -122,13 +35,6 @@ struct SpawnNode
 	int spawned = 0;	// How many cars got created by the node
 };
 
-
-const double car_length = 4.5;	// The car length in meters
-const double min_gap = 2.0;	// The safe gap between 2 cars
-const double a_max = 1.5;        // The max acceleration (m/s^2)
-const double b_comf = 2.0;       // The comfortable braking (m/s^2)
-const double t_headway = 1.5;    // Desired time headway (s)
-const double gap_floor = 0.1;    // The smallest gap the formula uses (m). It prevents division by zero
 
 struct Vehicle
 {
@@ -714,7 +620,7 @@ void check(const char* name, bool ok)
 
 // ADDITIONAL SETTINGS FOR THE SIMULATION (change these before building)
 
-const bool run_tests = false;       // True: runs all the checks (set show_animation to false at the same time)
+const bool run_tests = true;       // True: runs all the checks (set show_animation to false at the same time)
 const bool run_benchmark = false;   // True: runs the benchmark and writes the results to a text file
 const bool show_animation = true;   // True: shows the text animation
 const bool demo_mode = true;        // True: small settings for a quick demo; false: the full settings for the thesis
