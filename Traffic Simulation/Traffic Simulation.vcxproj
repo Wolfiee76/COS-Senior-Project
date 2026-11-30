@@ -142,6 +142,10 @@
     <ClCompile Include="Network.cpp" />
     <ClCompile Include="Traffic Simulation.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Config.h" />
+    <ClInclude Include="Network.h" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
