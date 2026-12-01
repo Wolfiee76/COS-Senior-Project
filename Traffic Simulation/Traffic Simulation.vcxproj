@@ -139,16 +139,25 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Collisions.cpp" />
+    <ClCompile Include="Movement.cpp" />
     <ClCompile Include="Network.cpp" />
     <ClCompile Include="Random.cpp" />
     <ClCompile Include="Routing.cpp" />
+    <ClCompile Include="Simulation.cpp" />
+    <ClCompile Include="Spawning.cpp" />
     <ClCompile Include="Traffic Simulation.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Collisions.h" />
     <ClInclude Include="Config.h" />
+    <ClInclude Include="Movement.h" />
     <ClInclude Include="Network.h" />
     <ClInclude Include="Random.h" />
     <ClInclude Include="Routing.h" />
+    <ClInclude Include="Simulation.h" />
+    <ClInclude Include="Spawning.h" />
+    <ClInclude Include="World.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

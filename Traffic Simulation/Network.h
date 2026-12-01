@@ -36,6 +36,4 @@ struct Network
 	bool hasEdge(int a, int b) const;
 	int findStreet(int a, int b) const;
 	void printMap(const std::vector<std::vector<int>>& cells = std::vector<std::vector<int>>(), int cols = 3) const;
-
-
 };

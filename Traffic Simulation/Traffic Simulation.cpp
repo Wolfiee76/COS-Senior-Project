@@ -12,10 +12,32 @@
 #include <set>
 
 
+
+
+
+
+
 #include "Config.h"
 #include "Network.h"
 #include "Routing.h"
 #include "Random.h"
+#include "World.h"
+#include "Spawning.h"
+#include "Movement.h"
+#include "Collisions.h"
+#include "Simulation.h"
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -27,294 +49,11 @@ bool routeIs(const Network& net, int from, int to, const std::vector<int>& expec
 	return nodes == expectedNodes && std::lround(r.cost_s) == expectedSeconds;
 }
 
+const int crash_ticks = 50;	// Crashed cars stay staatiosnary for 5 seconds
 
-struct SpawnNode
-{
-	int node;		// The intersections - 1, 5, 6, or 12
-	int nextSpawnTick;		// This is for when the next car is due
-	int spawned = 0;	// How many cars got created by the node
-};
 
 
-struct Vehicle
-{
-	int id = 0;
-	int spawnTick = 0;
-	int destination = 0;
-	Route route;	// The streets that the car needs to drive.
-	int routeStep = 0;	// The street that the car is on. 0 for the first one.
-	int street = -1;
-	double x = 0;            // The position of the car along that street in meters (0 = the start of the street)
-	double v = 0;            // The speed set in meters per second m/s
-	double v0 = 0;           // The Desired speed in m/s; the street speed limiit of the current street
-	bool active = true;
 
-	bool crashed = false;		// Becomes true after a collision: the car is stationary until it is removed
-	int crashTicksLeft = 0;		// Ticks until the car is removed
-	bool ignoresLeader = false;		// Distracted driver who ignores the car ahead
-};
-
-struct Collision
-{
-	double timeSeconds;   // when it happened
-	int carA, carB;       // the IDs of the two cars
-	int street;           // the street of the car behind
-};
-
-const int crash_ticks = 50;	// Crashed cars stay staationary for 5 seconds
-
-
-
-struct World
-{
-	std::vector<Vehicle> cars;
-	std::vector<SpawnNode> spawners;
-	double ratePerMinute = 10.0;	// The spawn rate will be the same for all spawn nodes
-	int nextId = 1;
-	int missedSpawns = 0;	// If spawns are missed they will be counted
-	int arrived = 0;		// How many cars have reached their destination
-
-	std::vector<Collision> collisions;             // This is the log of all collisions 
-	std::set<std::pair<int, int>> countedPairs;    // Pairs of car IDs that were already counted
-	int removedByCrash = 0;                        // Removes the cars after collision
-
-	int currentTick = 0;	// The tick that is simulated now
-	double travelTimeSum = 0;	// The sum of arrival time minus spawn time of all cars that arrived translated in seconds
-
-};
-
-// This creates the fixed 4 spawned nodes, each has its own first random spawn time.
-World makeWorld(double ratePerMinute)
-{
-	World w;
-	w.ratePerMinute = ratePerMinute;
-	for (int node : {1, 5, 6, 12})
-		w.spawners.push_back({ node, randomIntervalTicks(ratePerMinute), 0 });
-	return w;
-}
-
-// Is there room at the start of the street for a new car?
-bool streetHasRoom(const std::vector<Vehicle>& cars, int streetIdx)
-{
-	for (const Vehicle& c : cars)
-	{
-		if (!c.active || c.street != streetIdx) continue;		// Ignmores ccars that left or on another street
-		
-
-		if (c.x < car_length + min_gap)		// The car is ccloser than the 6.5m gap
-			return false;	// There is no free space / room for a new car.
-	}
-	
-	
-	return true;	// No cars were too close to eacch other, means there is room
-}
-
-
-void spawnStep(const Network& net, World& world, int tick)
-{
-	for (SpawnNode& s : world.spawners)
-	{
-		if (tick < s.nextSpawnTick) continue;    // The turn for this node hasn't come yet
-
-		int dest = randomDestination(s.node, net.nodeCount);
-		Route route = findRoute(net, s.node, dest);
-
-		// Check whether the route exists and whether the first street has room.
-		if (!route.streetIdx.empty() &&
-			streetHasRoom(world.cars, route.streetIdx.front()))
-		{
-			Vehicle v;	// Creates the car
-
-			
-			v.id = world.nextId++;	// The unique ID
-			v.spawnTick = tick;	// To note when the car was created
-			v.destination = dest;
-			v.route = route;
-			v.routeStep = 0;		// Starts on the first street of its route (Spawn Point)
-			v.street = route.streetIdx.front();
-			v.x = 0;	// This is at the start of the street
-			v.v = 0;	// Ccar standing still
-			v.v0 = net.streets[v.street].limit_kmh / 3.6;
-			v.active = true;
-
-			world.cars.push_back(v);
-			++s.spawned;
-		}
-
-		else
-		{
-			++world.missedSpawns;		// There is no room for the car, so spawn is skippepd.
-		}
-
-		// Draws the time of the next spawn.
-		s.nextSpawnTick = tick + randomIntervalTicks(world.ratePerMinute);
-	}
-}
-
-	// FR4 Vehicle movement
-double idm(double v, double v0, bool hasLeader, double gap, double leaderV)
-{
-	double freeTerm = 1.0 - std::pow(v / v0, 4);
-
-	// No car ahead: accelerate towards desired speed.
-	if (!hasLeader)
-		return a_max * freeTerm;
-
-	// Prevent division by zero or an extremely small gap.
-	gap = std::max(gap, gap_floor);
-
-	double dv = v - leaderV;
-
-	double sStar = min_gap + v * t_headway + (v * dv) / (2.0 * std::sqrt(a_max * b_comf));
-
-	return a_max * (freeTerm - std::pow(sStar / gap, 2));
-}
-
-
-
-bool findLeader(const Network& net, const std::vector<Vehicle>& cars, int me, double& gap, double& leaderSpeed, int* leaderIndex = nullptr)
-{
-	const Vehicle& m = cars[me];	// Gets the car we are currently checking.
-
-	int best = -1; // Stores the index of the closest car ahead.
-
-	for (int i = 0; i < (int)cars.size(); ++i)		// Looks through all cars to find one ahead on the same street.
-	{
-		if (i == me) continue; // Skip the car itself.
-
-		const Vehicle& c = cars[i];
-
-		if (!c.active || c.street != m.street)	// Ignore cars that are inactive or on a different street.
-			continue;
-
-		if (c.x > m.x)		// Check if this car is ahead of our car.
-		{
-			if (best == -1 || c.x < cars[best].x)		// Keep the car if it is the first one found or closer than the previous one.
-				best = i;
-		}
-	}
-
-	// A leader was found on the same street.
-	if (best != -1)
-	{
-		gap = cars[best].x - m.x - car_length;		// Calculate the distance between the two cars (bumper to bumper).
-
-		leaderSpeed = cars[best].v;		// Get the speed of the car ahead.
-
-		if (leaderIndex) *leaderIndex = best;	// Tells the caller which car it is.
-
-		return true; // A leader was found.
-	}
-
-	// Check if there is another street after the current one in the route.
-	// If not, there cannot be a leader on the next street.
-	if (m.routeStep + 1 >= (int)m.route.streetIdx.size())
-		return false;
-
-	int nextStreet = m.route.streetIdx[m.routeStep + 1];	// Get the ID of the next street in the car's route.
-
-	best = -1; // Reset the closest car index.
-
-	for (int i = 0; i < (int)cars.size(); ++i)	// Look for cars on the next street.
-	{
-		const Vehicle& c = cars[i];
-
-		if (!c.active || c.street != nextStreet)	// Ignore inactive cars and cars that are not on the next street.
-			continue;
-
-		if (best == -1 || c.x < cars[best].x)	// Ignore inactive cars and cars that are not on the next street.
-			best = i;
-	}
-
-	// A leader was found on the next street.
-	if (best != -1)
-	{
-		double streetLength = net.streets[m.street].length_m;		// Get the length of the street our car is currently on.
-		gap = (streetLength - m.x) + cars[best].x - car_length;		// Calculate the distance to the car on the next street.
-		leaderSpeed = cars[best].v;									// Get the speed of the car ahead.
-
-		if (leaderIndex) *leaderIndex = best;	// Tell the caller which car it is
-
-		return true; // A leader was found.
-	}
-
-	// No leader was found on either street.
-	return false;
-}
-
-
-void moveStep(const Network& net, World& world)
-{
-	std::vector<double> acc(world.cars.size(), 0.0);		// Store the acceleration of each car for this simulation step.
-
-	
-
-	// First, calculate acceleration for every active car.
-	// Nobody moves during this loop, so all cars use the same initial state.
-	for (int i = 0; i < (int)world.cars.size(); ++i)
-	{
-		Vehicle& c = world.cars[i];
-
-		if (!c.active) continue;
-
-		double gap = 0.0;
-		double leaderSpeed = 0.0;
-
-		bool hasLeader = !c.ignoresLeader && findLeader(net, world.cars, i, gap, leaderSpeed);
-
-		// Calculate the acceleration using the IDM car-following model.
-		acc[i] = idm(c.v, c.v0, hasLeader, gap, leaderSpeed);
-	}
-
-	for (int i = 0; i < (int)world.cars.size(); ++i)
-	{
-		Vehicle& c = world.cars[i];
-
-		if (!c.active) continue;
-
-		// This is to ensure that a crashed car doesn't move
-		if (c.crashed)
-		{
-			c.v = 0.0;
-			continue;
-		}
-
-		// Update speed based on the calculated acceleration.
-		// The maximum function prevents the car from moving backwards.
-		c.v = std::max(0.0, c.v + acc[i] * tick_s);
-
-		c.x += c.v * tick_s;		// Move the car forward using its updated speed.
-		
-		double streetLength = net.streets[c.street].length_m;	// Check the length of the street the car is currently travelling on.
-
-		if (c.x >= streetLength)
-		{
-			// The car has reached the end of its current street.
-			if (c.routeStep + 1 >= (int)c.route.streetIdx.size())		// Check whether this was the last street in its route.
-			{
-				c.active = false;	// The car has completed its route and is marked as inactive.
-				++world.arrived;
-
-				world.travelTimeSum += (world.currentTick - c.spawnTick) * tick_s;
-			}
-
-			else
-			{
-				// Move onto the next street in the car's route.
-				// Subtract the previous street length to preserve the remaining distance.
-				c.x -= streetLength;
-				++c.routeStep;		// Advance to the next street in the route.
-				c.street = c.route.streetIdx[c.routeStep];
-				c.v0 = net.streets[c.street].limit_kmh / 3.6;		// Set the desired speed according to the new street's speed limit.
-			}
-		}
-	}
-
-	// Remove all inactive cars (those that have completed their routes).
-	// erase-remove is used to clean up the vector in one operation.
-	world.cars.erase(std::remove_if(world.cars.begin(),world.cars.end(), [](const Vehicle& c) { return !c.active; }),
-		world.cars.end());
-}
 
 
 
@@ -356,88 +95,18 @@ std::vector<std::vector<int>> carsOnStreets(const Network& net, const World& wor
 	return cells;
 }
 
-// Crashed car stops and stays stationary until the timer runs out
-void crashCar(Vehicle& c)
-{
-	if (c.crashed) return;		// Car already crashed, keeps the timer running
-	c.crashed = true;
-	c. crashTicksLeft = crash_ticks;
-	c. v = 0;
-}
 
 
-void collisionStep(const Network& net, World& world, int tick)
-{
-	for (int i = 0; i < (int)world.cars.size(); ++i)		// Counts the crashed cars
-	{
-		Vehicle& c = world.cars[i];
-
-		if (!c.active || !c.crashed) continue;
-
-		--c.crashTicksLeft;
-
-		if (c.crashTicksLeft <= 0)
-		{
-			c.active = false;
-			++world.removedByCrash;
-		}
-	}
-
-	// Detects new collisions
-	for (int i = 0; i < (int)world.cars.size(); ++i)
-	{
-		Vehicle& c = world.cars[i];
-
-		if (!c.active) continue;
-
-		double gap;
-		double leaderSpeed;
-		int lead = -1;
-
-		// Finds the leader of the current car
-		if (!findLeader(net, world.cars, i, gap, leaderSpeed, &lead)) continue;
-
-		if (lead < 0) continue;	// Safety: no leader index means nothing to compare
-
-		// No collision if a positive gap exists
-		if (gap > 0) continue;
-
-		// Get the leader car
-		Vehicle& leader = world.cars[lead];
-		
-		// Builds a pair key while using small and large car ID's
-		std::pair<int, int> key(std::min(c.id, leader.id), std::max(c.id, leader.id));
-
-		// Checks whether a collision pair was already counted
-		if (world.countedPairs.count(key)) continue;
-
-		// Remember that a pair was counted
-		world.countedPairs.insert(key);
 
 
-		// This part here records the collision
-		world.collisions.push_back({ tick * tick_s, c.id, leader.id, c.street });
 
 
-		// Crashes both cars
-		crashCar(c);
-		crashCar(leader);
-	}
-
-		// Removes the cars that are no longer active
-	world.cars.erase(std::remove_if(world.cars.begin(), world.cars.end(),[](const Vehicle& c) { return !c.active; }), world.cars.end());
-}
 
 
-// One tick of the simulation
-void simulateTick(const Network& net, World& world, int tick)
-{
-	spawnStep(net, world, tick);
-	moveStep(net, world);
-	collisionStep(net, world, tick);
 
-	world.currentTick = tick;
-}
+
+
+
 
 
 
@@ -457,6 +126,11 @@ void clearScreen()
 
 const int frame_every_ticks = 10;	// Draw a frame every 10 ticks = 1 simulated second
 const int frame_delay_ms = 50;	// Real-time pause between frames: bigger = slower
+
+
+
+
+
 
 
 // Runs a simulation and draws the map with the number of cars on every street
@@ -479,72 +153,10 @@ void watchSimulation(const Network& net, double ratePerMinute, int seed, int tot
 }
 
 
-struct RunResult
-{
-	int ticksRun = 0;
-	double simulatedSeconds = 0;   // ticksRun times 0.1
-	int spawned = 0;               // Cars created during the run, for all spawn nodes together
-	int arrived = 0;               // Cars that have reached their final destination
-	int missedSpawns = 0;
-	int carsOnRoad = 0;            // Cars that are still driving when the run ended
-	int collisions = 0;            // Number of collisions during the run
-	int carsRemoved = 0;           // Cars removed after a collision
-
-	double avgTravelTime = 0;	// Mean time from spawn to final destination translated into seconds
-	double throughputPerHour = 0;	// The completed trips per simulated hour
-
-	std::vector<Collision> collisionLog;	// Every collision of the run which is used for the reproducibility test
-};
 
 
-RunResult runSimulation(const Network& net, double ratePerMinute, int seed, int totalTicks, bool verbose)
-{
-	RunResult r;		// The results of the current run are filled at the end of the run
-
-	rng.seed(seed);		// The same seed gives the same random numbers
-
-	World world = makeWorld(ratePerMinute);
-
-	for (int tick = 0; tick < totalTicks; ++tick)
-	{
-		simulateTick(net, world, tick);		// Spawning, movement and the collision check
-
-		if (verbose && tick % 600 == 0)		// Runs once every 600 ticks or 60 simulated seconds
-		{
-			std::printf("Time: %.1f s | Cars on road: %zu | Arrived: %d | Missed spawns: %d\n", tick * tick_s, world.cars.size(), world.arrived, world.missedSpawns);
-		}
-	}
 
 
-	r.ticksRun = totalTicks;		// Srote the results 
-	r.simulatedSeconds = totalTicks * tick_s;		// Converts the ticks into simulated seconds
-	r.collisionLog = world.collisions;
-		
-
-	// Adds up the number of cars that spawned at every spawn node
-	r.spawned = 0;
-	for (const SpawnNode& s : world.spawners)
-	{
-		r.spawned += s.spawned;
-	}
-
-	r.arrived = world.arrived;		// Storets the total number of cars that have reached their final destination
-	
-	r.avgTravelTime = (world.arrived > 0)
-		? world.travelTimeSum / world.arrived : 0.0;
-
-
-	r.throughputPerHour = (r.simulatedSeconds > 0)
-		? (world.arrived / r.simulatedSeconds) * 3600.0 : 0.0;
-
-	r.missedSpawns = world.missedSpawns;	// Stores the number of cars that were not able to spwn
-	r.carsOnRoad = (int)world.cars.size();		// Stores how many caras are still on the road.
-	r.collisions = (int)world.collisions.size();
-	r.carsRemoved = world.removedByCrash;
-
-
-	return r;
-}
 
 
 // Benchmark runner. Runs every spawn rate with every seed and writes the result in a text file
@@ -618,11 +230,37 @@ void check(const char* name, bool ok)
 //----------------------------------------------------------------------------
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // ADDITIONAL SETTINGS FOR THE SIMULATION (change these before building)
 
 const bool run_tests = true;       // True: runs all the checks (set show_animation to false at the same time)
 const bool run_benchmark = false;   // True: runs the benchmark and writes the results to a text file
-const bool show_animation = true;   // True: shows the text animation
+const bool show_animation = false;   // True: shows the text animation
 const bool demo_mode = true;        // True: small settings for a quick demo; false: the full settings for the thesis
 
 const double anim_rate = 15.0;      // Spawn rate of the animation (cars per minute per node)
@@ -1218,7 +856,7 @@ int main()
 	{
 		city.printMap();	// Displays the empty network
 		std::printf("\nPress Enter to start the simulation...");
-		std::getchar();
+		(void)std::getchar();	
 		watchSimulation(city, anim_rate, 1, anim_ticks);
 	}
 
