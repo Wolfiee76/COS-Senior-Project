@@ -37,3 +37,6 @@ struct Network
 	int findStreet(int a, int b) const;
 	void printMap(const std::vector<std::vector<int>>& cells = std::vector<std::vector<int>>(), int cols = 3) const;
 };
+
+// The road network of the thesis: 12 intersections and the 17 streets of Table 1
+Network buildCity();
