@@ -148,6 +148,7 @@
     <ClCompile Include="Routing.cpp" />
     <ClCompile Include="Simulation.cpp" />
     <ClCompile Include="Spawning.cpp" />
+    <ClCompile Include="TestChecks.cpp" />
     <ClCompile Include="Traffic Simulation.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -161,6 +162,7 @@
     <ClInclude Include="Routing.h" />
     <ClInclude Include="Simulation.h" />
     <ClInclude Include="Spawning.h" />
+    <ClInclude Include="TestChecks.h" />
     <ClInclude Include="World.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

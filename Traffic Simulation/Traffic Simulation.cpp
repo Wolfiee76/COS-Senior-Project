@@ -62,13 +62,7 @@ const int crash_ticks = 50;	// Crashed cars stay staatiosnary for 5 seconds
 //----------------------------------------------------------------------------
 //----------------------------------------------------------------------------
 
- // This is the checker that sees if all functional requirements pass or fail
-int failures = 0;
-void check(const char* name, bool ok)
-{
-	std::printf("[%s] %s\n", ok ? "Pass" : "Fail", name);
-	if (!ok) ++failures;
-}
+
 
 //----------------------------------------------------------------------------
 //----------------------------------------------------------------------------
