@@ -139,7 +139,9 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Benchmark.cpp" />
     <ClCompile Include="Collisions.cpp" />
+    <ClCompile Include="Display.cpp" />
     <ClCompile Include="Movement.cpp" />
     <ClCompile Include="Network.cpp" />
     <ClCompile Include="Random.cpp" />
@@ -149,8 +151,10 @@
     <ClCompile Include="Traffic Simulation.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Benchmark.h" />
     <ClInclude Include="Collisions.h" />
     <ClInclude Include="Config.h" />
+    <ClInclude Include="Display.h" />
     <ClInclude Include="Movement.h" />
     <ClInclude Include="Network.h" />
     <ClInclude Include="Random.h" />
